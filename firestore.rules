@@ -15,12 +15,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Admins "de arranque": los correos quemados en el código.
+    // Admin "de arranque": solo el superadmin (correo quemado en el código).
     // Evita el problema del huevo y la gallina cuando todavía no
     // existe el documento usuarios/{uid} con role = 'admin'.
+    // Los demás admins los nombra el superadmin cambiando su rol.
     function isAdminEmail() {
       return isSignedIn() && request.auth.token.email in [
-        'ariaacris73@gmail.com',
         'miraishop47@gmail.com'
       ];
     }
@@ -65,7 +65,10 @@ service cloud.firestore {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
 
-      allow create: if isOwner(userId) || isAdmin();
+      // Al registrarse, uno mismo solo puede crearse como customer o reseller:
+      // el rol admin únicamente lo asigna otro administrador.
+      allow create: if isAdmin()
+        || (isOwner(userId) && request.resource.data.role in ['customer', 'reseller']);
 
       // Un usuario puede editar su propio documento, pero NO puede
       // cambiarse el campo 'role' (evita auto-escalar a admin).

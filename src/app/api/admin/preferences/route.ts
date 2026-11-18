@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPreferenceStats } from '../../../../application/services/preferenceService';
+import { BOOTSTRAP_ADMIN_EMAILS } from '../../../../application/utils/roles';
 
-const ADMIN_EMAILS = ['miraishop47@gmail.com', 'ariaacris73@gmail.com'];
+const ADMIN_EMAILS = BOOTSTRAP_ADMIN_EMAILS;
 
 /**
  * GET /api/admin/preferences

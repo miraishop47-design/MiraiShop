@@ -8,6 +8,7 @@ import { RegisterUseCase } from '../../application/use-cases/RegisterUseCase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, db, isMockFirebase } from '../../infrastructure/firebase/firebaseConfig';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { isSuperAdminEmail } from '../../application/utils/roles';
 
 interface AuthContextType {
   user: User | null;
@@ -51,7 +52,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         let role: 'customer' | 'reseller' | 'admin' = 'customer';
-        if (firebaseUser.email === 'ariaacris73@gmail.com' || firebaseUser.email === 'miraishop47@gmail.com') {
+        if (isSuperAdminEmail(firebaseUser.email)) {
           role = 'admin';
           // Ensure admin role is always persisted in Firestore
           try {

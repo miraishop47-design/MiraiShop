@@ -1,23 +1,20 @@
 import { User } from '../../domain/entities/User';
 
 /**
- * Correos con acceso de administrador garantizado ("bootstrap").
- * Son una red de seguridad: permiten entrar al panel aunque el documento
- * usuarios/{uid} todavía no exista o haya perdido su campo `role`.
- * El resto de administradores se gestionan desde /admin/preferences
- * cambiando el rol del usuario a 'admin'.
- */
-export const BOOTSTRAP_ADMIN_EMAILS = [
-  'miraishop47@gmail.com',
-  'ariaacris73@gmail.com',
-];
-
-/**
  * Cuenta "dueña" del negocio. Es la única que no puede perder el rol admin
  * ni ser eliminada desde /admin/preferences, sin importar quién lo intente
  * (incluyendo otras cuentas admin).
  */
 export const SUPER_ADMIN_EMAIL = 'miraishop47@gmail.com';
+
+/**
+ * Correos con acceso de administrador garantizado ("bootstrap"): solo el
+ * superadmin. Es la red de seguridad para entrar al panel aunque el documento
+ * usuarios/{uid} todavía no exista. Cualquier otro administrador lo nombra el
+ * superadmin desde /admin/preferences cambiando el rol del usuario a 'admin'.
+ * Debe coincidir con isAdminEmail() en firestore.rules.
+ */
+export const BOOTSTRAP_ADMIN_EMAILS = [SUPER_ADMIN_EMAIL];
 
 export function isSuperAdminEmail(email?: string | null): boolean {
   return !!email && email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();

@@ -8,6 +8,7 @@ import {
   signOut 
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { isSuperAdminEmail } from '../../application/utils/roles';
 import { grantRouletteSpin, setFirstSpinGuaranteed } from '../../application/services/rouletteService';
 
 export class FirebaseAuthRepositoryImpl implements AuthRepository {
@@ -36,7 +37,7 @@ export class FirebaseAuthRepositoryImpl implements AuthRepository {
 
     let role: 'customer' | 'reseller' | 'admin' = 'customer';
     try {
-      if (firebaseUser.email === 'miraishop47@gmail.com') {
+      if (isSuperAdminEmail(firebaseUser.email)) {
         role = 'admin';
         // Persist admin role to Firestore so it's always saved
         await setDoc(doc(db, 'usuarios', firebaseUser.uid), {
@@ -82,7 +83,7 @@ export class FirebaseAuthRepositoryImpl implements AuthRepository {
         throw { code: 'auth/email-already-in-use', message: 'El correo electrónico ya está en uso.' };
       }
 
-      const finalRole = (email === 'ariaacris73@gmail.com' || email === 'miraishop47@gmail.com') ? 'admin' : role;
+      const finalRole = isSuperAdminEmail(email) ? 'admin' : role;
       const newUser = {
         id: `mock-uid-${Date.now()}`,
         name,
@@ -118,7 +119,7 @@ export class FirebaseAuthRepositoryImpl implements AuthRepository {
       displayName: name,
     });
 
-    const finalRole: 'customer' | 'reseller' | 'admin' = (email === 'miraishop47@gmail.com') ? 'admin' : role;
+    const finalRole: 'customer' | 'reseller' | 'admin' = isSuperAdminEmail(email) ? 'admin' : role;
 
     // Save user role profile to Firestore
     try {
