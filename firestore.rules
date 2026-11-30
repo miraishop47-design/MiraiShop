@@ -126,6 +126,39 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // ─────────────────────────────────────────────────────────────
+    // filamentos y accesorios — insumos de la calculadora 3D.
+    // Tienen los costos del negocio: solo el superadmin (el único que
+    // entra a /admin/calculadora) puede leerlos y modificarlos.
+    // ─────────────────────────────────────────────────────────────
+    function validSupplyName(data) {
+      return data.nombre is string
+        && data.nombre.size() > 0
+        && data.nombre.size() <= 60;
+    }
+
+    match /filamentos/{filamentId} {
+      allow read, delete: if isAdminEmail();
+      allow create, update: if isAdminEmail()
+        && request.resource.data.keys().hasOnly(['nombre', 'precioKg', 'createdAt'])
+        && validSupplyName(request.resource.data)
+        && request.resource.data.precioKg is number
+        && request.resource.data.precioKg > 0;
+    }
+
+    // precioVenta == null significa "se cobra al costo".
+    match /accesorios/{accessoryId} {
+      allow read, delete: if isAdminEmail();
+      allow create, update: if isAdminEmail()
+        && request.resource.data.keys().hasOnly(['nombre', 'costo', 'precioVenta', 'createdAt'])
+        && validSupplyName(request.resource.data)
+        && request.resource.data.costo is number
+        && request.resource.data.costo > 0
+        && (request.resource.data.precioVenta == null
+            || (request.resource.data.precioVenta is number
+                && request.resource.data.precioVenta > 0));
+    }
+
     // Todo lo demás queda bloqueado.
     match /{document=**} {
       allow read, write: if false;

@@ -4,12 +4,22 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
+import { useSupplies } from '../../hooks/useSupplies';
+import SupplyManagerModal, { SupplyTab } from '../../components/SupplyManagerModal';
+import { Accessory } from '../../../domain/entities/Accessory';
+import { accessoryUnitPrice } from '../../../application/services/supplyService';
+import { isSuperAdminEmail } from '../../../application/utils/roles';
 
-interface Filament {
+interface FilamentLine {
   id: string;
   weight: number;
   pricePerKg: number;
+  /** Filamento guardado del que sale el precio. Sin valor = precio manual. */
+  filamentId?: string;
 }
+
+/** Accesorio incluido en la pieza, con la cantidad que lleva cada unidad. */
+type AccessoryLine = Pick<Accessory, 'id' | 'nombre' | 'costo' | 'precioVenta'> & { cantidad: number };
 
 interface QuoteItem {
   id: string;
@@ -19,7 +29,8 @@ interface QuoteItem {
   cantidad: number;
   precioUnitario: number;
   precioTotal: number;
-  filaments: Filament[];
+  filaments: FilamentLine[];
+  accessories: AccessoryLine[];
   time: number;
   power: number;
   powerPrice: number;
@@ -32,19 +43,26 @@ interface QuoteItem {
   ganancia: number;
 }
 
+const createLocalId = () => Math.random().toString(36).substring(2, 9);
+
 export default function CalculadoraPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const canAccess = !loading && isSuperAdminEmail(user?.email);
 
   useEffect(() => {
     if (!loading) {
       if (!user) {
         router.push('/auth/login');
-      } else if (user.email !== 'miraishop47@gmail.com') {
+      } else if (!canAccess) {
         router.push('/');
       }
     }
-  }, [user, loading, router]);
+  }, [user, loading, canAccess, router]);
+
+  // Filamentos y accesorios guardados
+  const { filaments: savedFilaments, accessories: savedAccessories, error: suppliesError } = useSupplies(canAccess);
+  const [managerTab, setManagerTab] = useState<SupplyTab | null>(null);
 
   // Invoice & Client Data
   const [invoiceStatus, setInvoiceStatus] = useState<string>('Cotización');
@@ -59,7 +77,8 @@ export default function CalculadoraPage() {
   const [nombre, setNombre] = useState<string>('');
   const [materialType, setMaterialType] = useState<string>('PLA');
   const [materialColor, setMaterialColor] = useState<string>('');
-  const [filaments, setFilaments] = useState<Filament[]>([{ id: '1', weight: 4, pricePerKg: 56000 }]);
+  const [filaments, setFilaments] = useState<FilamentLine[]>([{ id: '1', weight: 4, pricePerKg: 56000 }]);
+  const [accessories, setAccessories] = useState<AccessoryLine[]>([]);
   const [time, setTime] = useState<number>(1.5);
   const [power, setPower] = useState<number>(100);
   const [powerPrice, setPowerPrice] = useState<number>(440);
@@ -74,7 +93,7 @@ export default function CalculadoraPage() {
   const invoiceNumber = useState(() => Math.floor(Math.random() * 90000) + 10000)[0];
   const invoiceDate = new Date().toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' });
 
-  if (loading || !user || user.email !== 'miraishop47@gmail.com') {
+  if (!canAccess) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-50/50 dark:bg-gray-950/50">
         <div className="text-center space-y-4">
@@ -93,7 +112,28 @@ export default function CalculadoraPage() {
   let costoMaterialUnitario = 0;
   let pesoUnitarioAcumulado = 0;
 
-  filaments.forEach(fil => {
+  // La pieza en edición siempre usa el precio guardado más reciente. Si el
+  // insumo ya no existe en la lista, conserva el último precio que se tomó.
+  const filamentLines: FilamentLine[] = filaments.map(line => {
+    const saved = savedFilaments.find(f => f.id === line.filamentId);
+    return saved ? { ...line, pricePerKg: saved.precioKg } : { ...line, filamentId: undefined };
+  });
+
+  const accessoryLines: AccessoryLine[] = accessories.map(line => {
+    const saved = savedAccessories.find(a => a.id === line.id);
+    return saved
+      ? { ...line, nombre: saved.nombre, costo: saved.costo, precioVenta: saved.precioVenta }
+      : line;
+  });
+  const includedAccessories = accessoryLines.filter(line => line.cantidad > 0);
+
+  // Guardados + los de esta pieza que ya se eliminaron de la lista (para poder quitarlos).
+  const accessoryOptions = [
+    ...savedAccessories,
+    ...accessoryLines.filter(line => !savedAccessories.some(a => a.id === line.id)),
+  ];
+
+  filamentLines.forEach(fil => {
     const w = fil.weight || 0;
     const p = fil.pricePerKg || 0;
     const pricePerGram = p / 1000;
@@ -115,23 +155,44 @@ export default function CalculadoraPage() {
   const costoProduccion = costoMaterialTotal + costoLuz;
   const costoReposicion = costoProduccion;
   const ganancia = costoProduccion * (mrg / 100);
-  const precioVentaTotal = costoProduccion + costoReposicion + ganancia;
+
+  // Los accesorios ya traen su precio de venta: se suman tal cual, sin
+  // reposición ni margen de impresión.
+  const costoAccesorios = includedAccessories.reduce((sum, a) => sum + a.costo * a.cantidad, 0) * qty;
+  const ventaAccesorios = includedAccessories.reduce((sum, a) => sum + accessoryUnitPrice(a) * a.cantidad, 0) * qty;
+  const gananciaAccesorios = ventaAccesorios - costoAccesorios;
+
+  const precioVentaTotal = costoProduccion + costoReposicion + ganancia + ventaAccesorios;
   const precioVentaUnitario = precioVentaTotal / qty;
 
   const addFilament = () => {
-    setFilaments([...filaments, { id: Math.random().toString(), weight: 0, pricePerKg: 56000 }]);
+    setFilaments([...filamentLines, { id: createLocalId(), weight: 0, pricePerKg: 56000 }]);
   };
 
   const removeFilament = (id: string) => {
     if (filaments.length > 1) {
-      setFilaments(filaments.filter(f => f.id !== id));
+      setFilaments(filamentLines.filter(f => f.id !== id));
     } else {
       alert('Debes mantener al menos un filamento para realizar el cálculo.');
     }
   };
 
-  const updateFilament = (id: string, field: keyof Filament, value: number) => {
-    setFilaments(filaments.map(f => f.id === id ? { ...f, [field]: value } : f));
+  const updateFilament = (id: string, changes: Partial<FilamentLine>) => {
+    setFilaments(filamentLines.map(f => f.id === id ? { ...f, ...changes } : f));
+  };
+
+  const selectFilament = (id: string, filamentId: string) => {
+    const saved = savedFilaments.find(f => f.id === filamentId);
+    updateFilament(id, saved ? { filamentId: saved.id, pricePerKg: saved.precioKg } : { filamentId: undefined });
+  };
+
+  const toggleAccessory = ({ id, nombre, costo, precioVenta }: Omit<AccessoryLine, 'cantidad'>, included: boolean) => {
+    const others = accessoryLines.filter(a => a.id !== id);
+    setAccessories(included ? [...others, { id, nombre, costo, precioVenta, cantidad: 1 }] : others);
+  };
+
+  const updateAccessoryQuantity = (id: string, cantidad: number) => {
+    setAccessories(accessoryLines.map(a => a.id === id ? { ...a, cantidad: Math.max(0, cantidad) } : a));
   };
 
   const handleSaveToCart = () => {
@@ -141,14 +202,15 @@ export default function CalculadoraPage() {
     }
 
     const newQuote: QuoteItem = {
-      id: editingQuoteId || Math.random().toString(36).substring(2, 9),
+      id: editingQuoteId || createLocalId(),
       nombre,
       materialType,
       materialColor,
       cantidad: qty,
       precioUnitario: precioVentaUnitario,
       precioTotal: precioVentaTotal,
-      filaments: [...filaments],
+      filaments: filamentLines,
+      accessories: includedAccessories,
       time,
       power,
       powerPrice,
@@ -170,6 +232,8 @@ export default function CalculadoraPage() {
 
     setNombre('');
     setQuantity(1);
+    // Para no cobrarle por error los mismos accesorios a la siguiente pieza.
+    setAccessories([]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -179,6 +243,7 @@ export default function CalculadoraPage() {
     setMaterialColor(item.materialColor || '');
     setQuantity(item.cantidad);
     setFilaments([...item.filaments]);
+    setAccessories([...item.accessories]);
     setTime(item.time);
     setPower(item.power);
     setPowerPrice(item.powerPrice);
@@ -193,6 +258,7 @@ export default function CalculadoraPage() {
       setEditingQuoteId(null);
       setNombre('');
       setQuantity(1);
+      setAccessories([]);
     }
   };
 
@@ -320,14 +386,39 @@ export default function CalculadoraPage() {
               />
             </div>
 
-            <h3 className="text-lg font-semibold mb-4 text-slate-800 dark:text-slate-200">🧵 Filamentos Utilizados (Costo base)</h3>
+            {suppliesError && (
+              <div role="alert" className="mb-6 p-4 bg-red-100/50 dark:bg-red-900/30 border border-red-500/50 rounded-xl text-red-600 dark:text-red-400 text-sm font-medium">
+                {suppliesError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
+              <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">🧵 Filamentos Utilizados (Costo base)</h3>
+              <button type="button" onClick={() => setManagerTab('filamentos')} className="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                Mis filamentos ({savedFilaments.length})
+              </button>
+            </div>
             <div className="mb-6 space-y-3">
-              {filaments.map((fil) => (
+              {filamentLines.map((fil) => (
                 <div key={fil.id} className="grid grid-cols-[1fr_1.2fr_auto] gap-3 items-end bg-slate-100 dark:bg-gray-800 p-4 rounded-xl border border-slate-200 dark:border-gray-700">
+                  <div className="flex flex-col gap-1.5 col-span-3">
+                    <label htmlFor={`filamento-${fil.id}`} className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Filamento</label>
+                    <select
+                      id={`filamento-${fil.id}`}
+                      value={fil.filamentId ?? ''}
+                      onChange={e => selectFilament(fil.id, e.target.value)}
+                      className="w-full p-2 border border-slate-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                    >
+                      <option value="">{savedFilaments.length === 0 ? 'Precio manual (aún no tienes filamentos guardados)' : 'Precio manual'}</option>
+                      {savedFilaments.map(saved => (
+                        <option key={saved.id} value={saved.id}>{saved.nombre} — {formatCOP(saved.precioKg)}/kg</option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Gramos</label>
-                    <input 
-                      type="number" value={Number.isNaN(fil.weight) ? '' : fil.weight} onChange={e => updateFilament(fil.id, 'weight', parseFloat(e.target.value))}
+                    <input
+                      type="number" value={Number.isNaN(fil.weight) ? '' : fil.weight} onChange={e => updateFilament(fil.id, { weight: parseFloat(e.target.value) })}
                       min="0" step="any"
                       className="w-full p-2 border border-slate-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
                     />
@@ -335,7 +426,7 @@ export default function CalculadoraPage() {
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Precio Rollo KG</label>
                     <input 
-                      type="number" value={Number.isNaN(fil.pricePerKg) ? '' : fil.pricePerKg} onChange={e => updateFilament(fil.id, 'pricePerKg', parseFloat(e.target.value))}
+                      type="number" value={Number.isNaN(fil.pricePerKg) ? '' : fil.pricePerKg} onChange={e => updateFilament(fil.id, { pricePerKg: parseFloat(e.target.value), filamentId: undefined })}
                       min="0"
                       className="w-full p-2 border border-slate-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
                     />
@@ -370,6 +461,58 @@ export default function CalculadoraPage() {
                 <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => setMargin(parseFloat(e.target.value))} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
+              <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">🔑 Accesorios (Opcional)</h3>
+              <button type="button" onClick={() => setManagerTab('accesorios')} className="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                Mis accesorios ({savedAccessories.length})
+              </button>
+            </div>
+            {accessoryOptions.length === 0 ? (
+              <button type="button" onClick={() => setManagerTab('accesorios')} className="w-full py-3 px-4 mb-8 bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-gray-600 rounded-xl text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+                ➕ Guarda tu primer accesorio (tag NFC, aro de llavero…)
+              </button>
+            ) : (
+              <ul className="mb-8 space-y-2 max-h-96 overflow-y-auto">
+                {accessoryOptions.map(option => {
+                  const line = accessoryLines.find(a => a.id === option.id);
+                  const isSaved = savedAccessories.some(a => a.id === option.id);
+
+                  return (
+                    <li key={option.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 min-h-16 px-4 py-2 rounded-xl border transition-colors ${line ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-300 dark:border-blue-700' : 'bg-slate-100 dark:bg-gray-800 border-slate-200 dark:border-gray-700'}`}>
+                      <label className="flex flex-1 basis-40 items-center gap-3 min-w-0 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={!!line}
+                          onChange={e => toggleAccessory(option, e.target.checked)}
+                          className="w-5 h-5 flex-shrink-0 text-blue-600 rounded focus:ring-blue-500"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200 break-words">{option.nombre}</span>
+                          <span className="block text-xs text-slate-500 dark:text-gray-400">
+                            {formatCOP(accessoryUnitPrice(option))} c/u
+                            {option.precioVenta === null ? ' (al costo)' : ` · te costó ${formatCOP(option.costo)}`}
+                            {!isSaved && ' · ya no está guardado'}
+                          </span>
+                        </span>
+                      </label>
+                      {line && (
+                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-gray-400">
+                          Por pieza
+                          <input
+                            type="number"
+                            value={Number.isNaN(line.cantidad) ? '' : line.cantidad}
+                            onChange={e => updateAccessoryQuantity(option.id, parseInt(e.target.value))}
+                            min="0"
+                            className="w-20 p-2 border border-slate-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-sm text-center text-slate-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        </label>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
             <div className="flex flex-col sm:flex-row items-center gap-4 bg-emerald-50 dark:bg-emerald-900/20 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-800/50">
               <div className="w-full sm:w-1/3">
@@ -451,11 +594,40 @@ export default function CalculadoraPage() {
                   <span className="text-lg font-black text-slate-900 dark:text-white">{formatCOP(ganancia)}</span>
                 </div>
 
+                {/* Accesorios */}
+                {includedAccessories.length > 0 && (
+                  <div className="bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl p-4 border-l-4 border-l-emerald-500 shadow-sm">
+                    <div className="flex justify-between items-center gap-4">
+                      <div className="min-w-0">
+                        <h4 className="text-slate-700 dark:text-slate-300 font-semibold text-sm">Accesorios</h4>
+                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 break-words">
+                          {includedAccessories.map(a => `${a.nombre} × ${a.cantidad * qty}`).join(', ')}
+                        </p>
+                      </div>
+                      <span className="text-lg font-black text-slate-900 dark:text-white whitespace-nowrap">{formatCOP(ventaAccesorios)}</span>
+                    </div>
+                    <dl className="mt-3 pt-3 border-t border-slate-100 dark:border-gray-700 space-y-1 text-xs text-slate-500 dark:text-gray-400">
+                      <div className="flex justify-between gap-4">
+                        <dt>Te costaron</dt>
+                        <dd className="font-semibold">{formatCOP(costoAccesorios)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-4">
+                        <dt>Ganancia en accesorios</dt>
+                        <dd className={`font-semibold ${gananciaAccesorios < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{formatCOP(gananciaAccesorios)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-4">
+                        <dt>Ganancia total con la impresión</dt>
+                        <dd className="font-semibold">{formatCOP(ganancia + gananciaAccesorios)}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
+
                 {/* Total de Venta */}
                 <div className="flex justify-between items-center bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800/50 rounded-xl p-4 border-l-4 border-l-indigo-500 shadow-sm mt-4">
                   <div>
                     <h4 className="text-indigo-800 dark:text-indigo-400 font-bold text-sm">Precio Final de la Pieza</h4>
-                    <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70 mt-0.5">Suma de producción, reposición y ganancia</p>
+                    <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70 mt-0.5">{includedAccessories.length > 0 ? 'Suma de producción, reposición, ganancia y accesorios' : 'Suma de producción, reposición y ganancia'}</p>
                   </div>
                   <span className="text-2xl font-black text-indigo-700 dark:text-indigo-400">{formatCOP(precioVentaTotal)}</span>
                 </div>
@@ -490,11 +662,17 @@ export default function CalculadoraPage() {
                           const currentTotal = isEditing ? precioVentaTotal : item.precioTotal;
                           const currentQty = isEditing ? qty : item.cantidad;
                           const currentName = isEditing ? (nombre || 'Pieza sin nombre') : item.nombre;
-                          
+                          const currentAccessories = isEditing ? includedAccessories : item.accessories;
+
                           return (
                             <tr key={item.id} className="text-slate-700 dark:text-gray-300">
                               <td className="py-3 pr-2">
                                 <span className="font-bold block text-slate-900 dark:text-white text-sm">{currentName}</span>
+                                {currentAccessories.length > 0 && (
+                                  <span className="block text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+                                    Incluye {currentAccessories.map(a => `${a.nombre} × ${a.cantidad * currentQty}`).join(', ')}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3 px-2 text-center text-sm">{currentQty}</td>
                               <td className="py-3 pl-2 text-right font-bold text-slate-900 dark:text-white text-sm">{formatCOP(currentTotal)}</td>
@@ -543,7 +721,17 @@ export default function CalculadoraPage() {
         </div>
       </div>
 
-      {/* 
+      {managerTab && (
+        <SupplyManagerModal
+          initialTab={managerTab}
+          onClose={() => setManagerTab(null)}
+          filaments={savedFilaments}
+          accessories={savedAccessories}
+          loadError={suppliesError}
+        />
+      )}
+
+      {/*
         ====================================================
         VISTA DE IMPRESIÓN (FACTURA COMERCIAL CORPORATIVA)
         Visible únicamente al hacer window.print()
