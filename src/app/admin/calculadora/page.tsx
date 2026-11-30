@@ -128,7 +128,8 @@ export default function CalculadoraPage() {
   }
 
   const formatCOP = (valor: number) => {
-    return '$ ' + Math.round(valor).toLocaleString('es-CO');
+    // Espacio duro: evita que el "$" quede en una línea y el número en otra.
+    return '$ ' + Math.round(valor).toLocaleString('es-CO');
   };
 
   const qty = quantity || 1;
@@ -521,14 +522,14 @@ export default function CalculadoraPage() {
                           <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200 break-words">{option.nombre}</span>
                           <span className="block text-xs text-slate-500 dark:text-gray-400">
                             {formatCOP(accessoryUnitPrice(option))} c/u
-                            {option.precioVenta === null ? ' (al costo)' : ` · te costó ${formatCOP(option.costo)}`}
+                            {option.precioVenta === null ? ' (al costo)' : ` · te costó ${formatCOP(option.costo)} c/u`}
                             {!isSaved && ' · ya no está guardado'}
                           </span>
                         </span>
                       </label>
                       {line && (
                         <label className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-gray-400">
-                          Por pieza
+                          Unidades en cada pieza
                           <input
                             type="number"
                             value={Number.isNaN(line.cantidad) ? '' : line.cantidad}
@@ -660,17 +661,35 @@ export default function CalculadoraPage() {
                 {includedAccessories.length > 0 && (
                   <div className="bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl p-4 border-l-4 border-l-emerald-500 shadow-sm">
                     <div className="flex justify-between items-center gap-4">
-                      <div className="min-w-0">
-                        <h4 className="text-slate-700 dark:text-slate-300 font-semibold text-sm">Accesorios</h4>
-                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 break-words">
-                          {includedAccessories.map(a => `${a.nombre} × ${a.cantidad * qty}`).join(', ')}
-                        </p>
-                      </div>
+                      <h4 className="text-slate-700 dark:text-slate-300 font-semibold text-sm">Accesorios</h4>
                       <span className="text-lg font-black text-slate-900 dark:text-white whitespace-nowrap">{formatCOP(ventaAccesorios)}</span>
                     </div>
+                    <ul className="mt-3 space-y-3 text-xs text-slate-500 dark:text-gray-400">
+                      {includedAccessories.map(a => {
+                        const unidades = a.cantidad * qty;
+                        const precioUnidad = accessoryUnitPrice(a);
+
+                        return (
+                          <li key={a.id} className="space-y-1">
+                            <p className="font-semibold text-slate-700 dark:text-slate-300 break-words">
+                              {a.nombre}: {unidades} {unidades === 1 ? 'unidad' : 'unidades'}
+                              {qty > 1 && <span className="font-normal text-slate-500 dark:text-gray-400"> ({a.cantidad} por pieza × {qty} piezas)</span>}
+                            </p>
+                            <p className="flex justify-between gap-4">
+                              <span>Costo: {unidades} × {formatCOP(a.costo)}</span>
+                              <span>{formatCOP(unidades * a.costo)}</span>
+                            </p>
+                            <p className="flex justify-between gap-4">
+                              <span>Venta: {unidades} × {formatCOP(precioUnidad)}</span>
+                              <span>{formatCOP(unidades * precioUnidad)}</span>
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
                     <dl className="mt-3 pt-3 border-t border-slate-100 dark:border-gray-700 space-y-1 text-xs text-slate-500 dark:text-gray-400">
                       <div className="flex justify-between gap-4">
-                        <dt>Te costaron</dt>
+                        <dt>Costo total de los accesorios</dt>
                         <dd className="font-semibold">{formatCOP(costoAccesorios)}</dd>
                       </div>
                       <div className="flex justify-between gap-4">
