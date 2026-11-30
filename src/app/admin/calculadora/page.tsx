@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
@@ -41,7 +42,25 @@ interface QuoteItem {
   costoProduccion: number;
   costoReposicion: number;
   ganancia: number;
+  /** Precio por unidad puesto a mano; null = el que calcula la app. */
+  customUnitPrice: number | null;
 }
+
+type DocumentType = 'cotizacion' | 'factura';
+
+const DOCUMENT_TEXTS: Record<DocumentType, { title: string; clientLabel: string; totalLabel: string; note?: string }> = {
+  cotizacion: {
+    title: 'Cotización',
+    clientLabel: 'Cotizado a',
+    totalLabel: 'TOTAL COTIZADO',
+    note: 'Este documento es una cotización, no una factura.',
+  },
+  factura: {
+    title: 'Factura',
+    clientLabel: 'Facturado a',
+    totalLabel: 'TOTAL FINAL',
+  },
+};
 
 const createLocalId = () => Math.random().toString(36).substring(2, 9);
 
@@ -65,7 +84,7 @@ export default function CalculadoraPage() {
   const [managerTab, setManagerTab] = useState<SupplyTab | null>(null);
 
   // Invoice & Client Data
-  const [invoiceStatus, setInvoiceStatus] = useState<string>('Cotización');
+  const [documentType, setDocumentType] = useState<DocumentType>('factura');
   const [clientName, setClientName] = useState<string>('');
   const [clientEmail, setClientEmail] = useState<string>('');
   const [clientPhone, setClientPhone] = useState<string>('');
@@ -84,6 +103,10 @@ export default function CalculadoraPage() {
   const [powerPrice, setPowerPrice] = useState<number>(440);
   const [margin, setMargin] = useState<number>(150);
   const [quantity, setQuantity] = useState<number>(1);
+  // Se guarda por unidad para que, al cambiar la cantidad, el total se ajuste en proporción.
+  const [customUnitPrice, setCustomUnitPrice] = useState<number | null>(null);
+  // Lo que se está escribiendo en el valor total; null = el campo no tiene el foco.
+  const [priceDraft, setPriceDraft] = useState<string | null>(null);
 
   // Quote Cart State
   const [quoteCart, setQuoteCart] = useState<QuoteItem[]>([]);
@@ -154,7 +177,7 @@ export default function CalculadoraPage() {
   const costoLuz = (pwr / 1000) * tiempoTotal * pPrice;
   const costoProduccion = costoMaterialTotal + costoLuz;
   const costoReposicion = costoProduccion;
-  const ganancia = costoProduccion * (mrg / 100);
+  const gananciaCalculada = costoProduccion * (mrg / 100);
 
   // Los accesorios ya traen su precio de venta: se suman tal cual, sin
   // reposición ni margen de impresión.
@@ -162,8 +185,22 @@ export default function CalculadoraPage() {
   const ventaAccesorios = includedAccessories.reduce((sum, a) => sum + accessoryUnitPrice(a) * a.cantidad, 0) * qty;
   const gananciaAccesorios = ventaAccesorios - costoAccesorios;
 
-  const precioVentaTotal = costoProduccion + costoReposicion + ganancia + ventaAccesorios;
+  const precioCalculado = costoProduccion + costoReposicion + gananciaCalculada + ventaAccesorios;
+  const isCustomPrice = customUnitPrice !== null;
+  const precioVentaTotal = customUnitPrice !== null ? Math.round(customUnitPrice * qty) : precioCalculado;
   const precioVentaUnitario = precioVentaTotal / qty;
+
+  // Con un precio puesto a mano los costos no cambian: lo que sube o baja es la ganancia.
+  const ganancia = isCustomPrice
+    ? precioVentaTotal - costoProduccion - costoReposicion - ventaAccesorios
+    : gananciaCalculada;
+
+  const updateTotalPrice = (value: string) => {
+    // Pesos enteros: así "15.000" es 15000 y no 15. Vacío = precio calculado.
+    const digits = value.replace(/\D/g, '');
+    setPriceDraft(digits);
+    setCustomUnitPrice(digits ? Number(digits) / qty : null);
+  };
 
   const addFilament = () => {
     setFilaments([...filamentLines, { id: createLocalId(), weight: 0, pricePerKg: 56000 }]);
@@ -220,7 +257,8 @@ export default function CalculadoraPage() {
       costoLuz,
       costoProduccion,
       costoReposicion,
-      ganancia
+      ganancia,
+      customUnitPrice
     };
 
     if (editingQuoteId) {
@@ -234,6 +272,7 @@ export default function CalculadoraPage() {
     setQuantity(1);
     // Para no cobrarle por error los mismos accesorios a la siguiente pieza.
     setAccessories([]);
+    setCustomUnitPrice(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -248,6 +287,7 @@ export default function CalculadoraPage() {
     setPower(item.power);
     setPowerPrice(item.powerPrice);
     setMargin(item.margin);
+    setCustomUnitPrice(item.customUnitPrice);
     setEditingQuoteId(item.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -259,17 +299,22 @@ export default function CalculadoraPage() {
       setNombre('');
       setQuantity(1);
       setAccessories([]);
+      setCustomUnitPrice(null);
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = (type: DocumentType) => {
     if (quoteCart.length === 0) {
-      alert('Debes añadir al menos una cotización a la lista antes de generar la factura.');
+      alert('Debes añadir al menos una pieza a la lista antes de generar el documento.');
       return;
     }
+    // window.print() captura la página de inmediato: el documento elegido
+    // tiene que estar pintado antes de llamarlo.
+    flushSync(() => setDocumentType(type));
+
     const originalTitle = document.title;
     const safeClientName = clientName.trim() || 'Cliente';
-    document.title = `Factura - ${safeClientName}`;
+    document.title = `${DOCUMENT_TEXTS[type].title} - ${safeClientName}`;
     
     window.print();
     
@@ -288,13 +333,7 @@ export default function CalculadoraPage() {
   const finalShipping = isFreeShipping ? 0 : (shippingCost || 0);
   const cartTotal = cartSubtotal + finalShipping;
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'Pagada': return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-      case 'Pendiente': return 'bg-amber-100 text-amber-800 border-amber-200';
-      case 'Cotización': default: return 'bg-blue-100 text-blue-800 border-blue-200';
-    }
-  };
+  const documentTexts = DOCUMENT_TEXTS[documentType];
 
   return (
     <div className="min-h-screen print:min-h-0 bg-slate-50 dark:bg-gray-950 text-slate-900 dark:text-gray-100 py-8 px-4 flex justify-center items-start print:p-0 print:bg-white print:block">
@@ -312,8 +351,8 @@ export default function CalculadoraPage() {
               Volver a Admin
             </Link>
           </div>
-          <h1 className="text-3xl font-bold mb-2">MiraiShop - Creador de Facturas</h1>
-          <p className="text-blue-200 text-sm">Generador de facturas comerciales.</p>
+          <h1 className="text-3xl font-bold mb-2">MiraiShop - Cotizaciones y Facturas</h1>
+          <p className="text-blue-200 text-sm">Calcula el precio de tus piezas y genera el documento para tu cliente.</p>
         </header>
 
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 p-8">
@@ -327,19 +366,7 @@ export default function CalculadoraPage() {
                 📄 Datos del Documento y Cliente
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 dark:text-gray-400 mb-1">Estado de la Factura</label>
-                  <select 
-                    value={invoiceStatus} 
-                    onChange={e => setInvoiceStatus(e.target.value)}
-                    className="w-full p-2.5 border border-slate-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900 text-sm outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="Cotización">Cotización</option>
-                    <option value="Pendiente">Pendiente de Pago</option>
-                    <option value="Pagada">Pagada</option>
-                  </select>
-                </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-500 dark:text-gray-400 mb-1">Nombre del Cliente</label>
                   <input type="text" value={clientName} onChange={e => setClientName(e.target.value)} placeholder="Opcional" className="w-full p-2.5 border border-slate-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900 text-sm outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
@@ -458,7 +485,10 @@ export default function CalculadoraPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Margen Ganancia (%)</label>
-                <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => setMargin(parseFloat(e.target.value))} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+                <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => { setMargin(parseFloat(e.target.value)); setCustomUnitPrice(null); }} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+                {isCustomPrice && (
+                  <p className="text-xs text-slate-500 dark:text-gray-400 mt-1.5">No se aplica porque modificaste el valor total. Si cambias el margen, vuelve el precio calculado.</p>
+                )}
               </div>
             </div>
 
@@ -514,14 +544,39 @@ export default function CalculadoraPage() {
               </ul>
             )}
 
-            <div className="flex flex-col sm:flex-row items-center gap-4 bg-emerald-50 dark:bg-emerald-900/20 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-800/50">
+            <div className="flex flex-col sm:flex-row items-start gap-4 bg-emerald-50 dark:bg-emerald-900/20 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-800/50">
               <div className="w-full sm:w-1/3">
                 <label className="block text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2">Cantidad Piezas</label>
                 <input type="number" value={Number.isNaN(quantity) ? '' : quantity} onChange={e => setQuantity(parseInt(e.target.value))} min="1" className="w-full p-3 border-2 border-emerald-400 rounded-xl font-bold text-center bg-white dark:bg-gray-900 outline-none focus:ring-4 focus:ring-emerald-500/20" />
               </div>
-              <div className="w-full sm:w-2/3 text-center sm:text-right">
-                <span className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Subtotal de esta pieza:</span>
-                <span className="text-3xl font-black text-emerald-600 dark:text-emerald-400">{formatCOP(precioVentaTotal)}</span>
+              <div className="w-full sm:w-2/3">
+                <label htmlFor="valor-total" className="block text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2">Valor Total (puedes modificarlo)</label>
+                <div className="flex items-center gap-2 px-4 border-2 border-emerald-400 rounded-xl bg-white dark:bg-gray-900 focus-within:ring-4 focus-within:ring-emerald-500/20">
+                  <span aria-hidden="true" className="text-2xl font-black text-emerald-600 dark:text-emerald-400">$</span>
+                  <input
+                    id="valor-total"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={12}
+                    value={priceDraft ?? Math.round(precioVentaTotal).toLocaleString('es-CO')}
+                    onFocus={() => setPriceDraft(String(Math.round(precioVentaTotal)))}
+                    onChange={e => updateTotalPrice(e.target.value)}
+                    onBlur={() => setPriceDraft(null)}
+                    className="w-full min-w-0 py-2 bg-transparent text-right text-2xl font-black text-emerald-600 dark:text-emerald-400 outline-none"
+                  />
+                </div>
+                {qty > 1 && (
+                  <p className="text-xs text-slate-500 dark:text-gray-400 mt-2">{formatCOP(precioVentaUnitario)} por pieza. Si cambias la cantidad, el total se ajusta.</p>
+                )}
+                {isCustomPrice && (
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mt-2 text-xs">
+                    <span className="text-slate-500 dark:text-gray-400">Precio calculado: {formatCOP(precioCalculado)}</span>
+                    <button type="button" onClick={() => setCustomUnitPrice(null)} className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                      Volver al precio calculado
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -589,9 +644,16 @@ export default function CalculadoraPage() {
                 <div className="flex justify-between items-center bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl p-4 border-l-4 border-l-slate-300 dark:border-l-gray-600 shadow-sm">
                   <div>
                     <h4 className="text-slate-700 dark:text-slate-300 font-semibold text-sm">Ganancia Neta</h4>
-                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Aplicada sobre el costo base de producción</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
+                      {isCustomPrice ? 'Ajustada al valor total que pusiste' : 'Aplicada sobre el costo base de producción'}
+                    </p>
+                    {ganancia < 0 && (
+                      <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 mt-1">
+                        Este valor no alcanza a cubrir {includedAccessories.length > 0 ? 'la producción, la reposición y los accesorios' : 'la producción y la reposición'}.
+                      </p>
+                    )}
                   </div>
-                  <span className="text-lg font-black text-slate-900 dark:text-white">{formatCOP(ganancia)}</span>
+                  <span className={`text-lg font-black whitespace-nowrap ${ganancia < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>{formatCOP(ganancia)}</span>
                 </div>
 
                 {/* Accesorios */}
@@ -627,7 +689,7 @@ export default function CalculadoraPage() {
                 <div className="flex justify-between items-center bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800/50 rounded-xl p-4 border-l-4 border-l-indigo-500 shadow-sm mt-4">
                   <div>
                     <h4 className="text-indigo-800 dark:text-indigo-400 font-bold text-sm">Precio Final de la Pieza</h4>
-                    <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70 mt-0.5">{includedAccessories.length > 0 ? 'Suma de producción, reposición, ganancia y accesorios' : 'Suma de producción, reposición y ganancia'}</p>
+                    <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70 mt-0.5">{isCustomPrice ? 'Valor modificado por ti' : includedAccessories.length > 0 ? 'Suma de producción, reposición, ganancia y accesorios' : 'Suma de producción, reposición y ganancia'}</p>
                   </div>
                   <span className="text-2xl font-black text-indigo-700 dark:text-indigo-400">{formatCOP(precioVentaTotal)}</span>
                 </div>
@@ -709,14 +771,26 @@ export default function CalculadoraPage() {
               )}
             </div>
 
-            <button 
-              onClick={handlePrint} 
-              disabled={quoteCart.length === 0}
-              className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-indigo-600/20 transition-all active:scale-[0.98] flex justify-center items-center gap-2"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
-              Ver e Imprimir Factura
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handlePrint('cotizacion')}
+                disabled={quoteCart.length === 0}
+                className="w-full py-4 px-3 border-2 border-indigo-600 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 disabled:border-slate-300 disabled:text-slate-400 dark:disabled:border-slate-700 dark:disabled:text-slate-500 disabled:bg-transparent disabled:cursor-not-allowed font-bold rounded-xl transition-all active:scale-[0.98] flex justify-center items-center gap-2"
+              >
+                <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                Imprimir Cotización
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrint('factura')}
+                disabled={quoteCart.length === 0}
+                className="w-full py-4 px-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-indigo-600/20 transition-all active:scale-[0.98] flex justify-center items-center gap-2"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                Imprimir Factura
+              </button>
+            </div>
           </section>
         </div>
       </div>
@@ -733,13 +807,13 @@ export default function CalculadoraPage() {
 
       {/*
         ====================================================
-        VISTA DE IMPRESIÓN (FACTURA COMERCIAL CORPORATIVA)
+        VISTA DE IMPRESIÓN (COTIZACIÓN O FACTURA)
         Visible únicamente al hacer window.print()
         ====================================================
       */}
       <style type="text/css" media="print">
         {`
-          @page { size: auto; margin: 0mm; }
+          @page { size: portrait; margin: 0mm; }
         `}
       </style>
       <div className="hidden print:block w-full max-w-[21cm] mx-auto bg-white text-slate-900 text-[13px] leading-relaxed print:py-12 print:px-8">
@@ -751,7 +825,7 @@ export default function CalculadoraPage() {
             <h1 className="hidden text-4xl font-black tracking-tight text-slate-900 mb-1">MiraiShop</h1>
           </div>
           <div className="text-right flex flex-col items-end mt-2">
-            <h2 className="text-3xl font-light text-slate-300 mb-4 uppercase tracking-widest">Factura</h2>
+            <h2 className="text-3xl font-light text-slate-300 mb-4 uppercase tracking-widest">{documentTexts.title}</h2>
             <div className="flex gap-4 text-right">
               <div>
                 <p className="text-slate-400 font-semibold text-[10px] uppercase tracking-wider mb-1">Número</p>
@@ -778,7 +852,7 @@ export default function CalculadoraPage() {
           
           {/* Client Info */}
           <div>
-            <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mb-3">Facturado a</p>
+            <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mb-3">{documentTexts.clientLabel}</p>
             <p className="font-bold text-base text-slate-900 mb-1">{clientName || 'Cliente No Registrado'}</p>
             {clientEmail && <p className="text-slate-600">{clientEmail}</p>}
             {clientPhone && <p className="text-slate-600">Tel: {clientPhone}</p>}
@@ -821,7 +895,7 @@ export default function CalculadoraPage() {
         </div>
 
         {/* Financial Summary */}
-        <div className="flex justify-end mb-16">
+        <div className="flex justify-end mb-16 break-inside-avoid">
           <div className="w-1/2">
             <div className="flex justify-between py-2 border-b border-slate-100 text-slate-600">
               <span>Subtotal</span>
@@ -832,16 +906,17 @@ export default function CalculadoraPage() {
               <span className="font-medium text-slate-800">{isFreeShipping ? 'Gratis' : formatCOP(shippingCost || 0)}</span>
             </div>
             <div className="flex justify-between items-center py-4 mt-2 border-2 border-slate-900 text-slate-900 px-6 rounded-lg shadow-sm">
-              <span className="font-bold text-base tracking-wide">TOTAL FINAL</span>
+              <span className="font-bold text-base tracking-wide">{documentTexts.totalLabel}</span>
               <span className="text-3xl font-black">{formatCOP(cartTotal)}</span>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <footer className="mt-20 pt-8 border-t border-slate-200 flex justify-between items-end text-slate-400">
+        <footer className="mt-20 pt-8 break-inside-avoid border-t border-slate-200 flex justify-between items-end text-slate-400">
           <div>
             <p className="font-bold text-slate-800 text-sm mb-1">¡Gracias por confiar en MiraiShop!</p>
+            {documentTexts.note && <p className="text-xs text-slate-500">{documentTexts.note}</p>}
           </div>
           <div className="text-right text-xs">
             <p>Generado el {invoiceDate}</p>

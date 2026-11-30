@@ -106,7 +106,7 @@ export default function PrizeRoulette() {
   return (
     <>
       {/* Llamativo Floating Button */}
-      <div className="group fixed bottom-24 left-5 lg:bottom-6 lg:left-6 z-[80]">
+      <div className="print:hidden group fixed bottom-24 left-5 lg:bottom-6 lg:left-6 z-[80]">
         <button
           onClick={() => { setResult(null); setIsOpen(true); }}
           className={`relative overflow-hidden rounded-full lg:rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-500 to-blue-600 p-[2px] transition-all duration-300 hover:scale-110 lg:hover:scale-105 active:scale-95 ${
@@ -138,7 +138,7 @@ export default function PrizeRoulette() {
 
       {/* Modal */}
       {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+        <div className="print:hidden fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
           <div 
             className="absolute inset-0 bg-[#0B0D14]/90 backdrop-blur-md transition-opacity animate-in fade-in duration-300"
             onClick={() => !isSpinning && setIsOpen(false)}

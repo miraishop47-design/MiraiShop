@@ -60,7 +60,7 @@ export default function RootLayout({
               <FloatingCartButton />
               <WhatsAppContactButton />
               <PrizeRoulette />
-              <main className="min-h-screen pt-16">
+              <main className="min-h-screen pt-16 print:min-h-0 print:pt-0">
                 {children}
               </main>
             </FavoriteProvider>
