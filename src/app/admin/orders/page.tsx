@@ -116,7 +116,7 @@ export default function AdminOrdersPage() {
         <div>
           <span className="text-xs font-black text-indigo-500 uppercase tracking-widest">Panel de Control</span>
           <h1 className="text-3xl font-black text-gray-900 dark:text-white tracking-tight mt-1">
-            Administración de <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-500 to-purple-500 font-black">Pedidos</span>
+            Pedidos de la <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-500 to-purple-500 font-black">Tienda</span>
           </h1>
         </div>
         <div className="flex items-center gap-4">

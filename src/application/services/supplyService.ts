@@ -1,18 +1,18 @@
-import { FirebaseSupplyRepositoryImpl } from '../../infrastructure/firebase/FirebaseSupplyRepositoryImpl';
+import { FirebaseCollectionRepositoryImpl } from '../../infrastructure/firebase/FirebaseCollectionRepositoryImpl';
 import { Accessory } from '../../domain/entities/Accessory';
 import { Filament } from '../../domain/entities/Filament';
 
 const toNumber = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 const toDate = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
-const filamentRepository = new FirebaseSupplyRepositoryImpl<Filament>('filamentos', (id, data) => ({
+const filamentRepository = new FirebaseCollectionRepositoryImpl<Filament>('filamentos', (id, data) => ({
   id,
   nombre: typeof data.nombre === 'string' ? data.nombre : id,
   precioKg: toNumber(data.precioKg),
   createdAt: toDate(data.createdAt),
 }));
 
-const accessoryRepository = new FirebaseSupplyRepositoryImpl<Accessory>('accesorios', (id, data) => ({
+const accessoryRepository = new FirebaseCollectionRepositoryImpl<Accessory>('accesorios', (id, data) => ({
   id,
   nombre: typeof data.nombre === 'string' ? data.nombre : id,
   costo: toNumber(data.costo),
@@ -57,17 +57,6 @@ function validatePrice(value: number, message: string): void {
 /** Lo que paga el cliente por unidad: el precio de venta o, si no tiene, el costo. */
 export function accessoryUnitPrice(accessory: Pick<Accessory, 'costo' | 'precioVenta'>): number {
   return accessory.precioVenta ?? accessory.costo;
-}
-
-/** Mensaje entendible para el admin; el caso típico es no haber publicado las reglas. */
-export function supplyErrorMessage(error: unknown, fallback: string): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === 'permission-denied') {
-    return 'Firebase no dio permiso. Publica el archivo firestore.rules actualizado en la consola de Firebase y recarga la página.';
-  }
-  // Los errores de Firebase traen código y vienen en inglés; los de validación, no.
-  if (typeof code === 'string') return fallback;
-  return error instanceof Error ? error.message : fallback;
 }
 
 export const supplyService = {

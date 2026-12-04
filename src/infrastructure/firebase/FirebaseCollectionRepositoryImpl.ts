@@ -1,4 +1,4 @@
-import { SupplyRepository } from '../../domain/repositories/SupplyRepository';
+import { CollectionRepository } from '../../domain/repositories/CollectionRepository';
 import { db, isMockFirebase } from './firebaseConfig';
 import {
   addDoc,
@@ -12,10 +12,10 @@ import {
 } from 'firebase/firestore';
 
 /**
- * Filamentos y accesorios se guardan igual y solo cambian la colección y los
- * campos, por eso comparten esta implementación.
+ * Colecciones que se guardan igual (filamentos, accesorios, pedidos manuales)
+ * y solo cambian el nombre y los campos: comparten esta implementación.
  */
-export class FirebaseSupplyRepositoryImpl<T extends { id: string }> implements SupplyRepository<T> {
+export class FirebaseCollectionRepositoryImpl<T extends { id: string }> implements CollectionRepository<T> {
   private readonly collectionRef: CollectionReference;
   private readonly mockKey: string;
   private readonly mockEvent: string;

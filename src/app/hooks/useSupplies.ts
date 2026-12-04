@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Accessory } from '../../domain/entities/Accessory';
 import { Filament } from '../../domain/entities/Filament';
-import { supplyErrorMessage, supplyService } from '../../application/services/supplyService';
+import { supplyService } from '../../application/services/supplyService';
+import { firestoreErrorMessage } from '../../application/utils/firestoreErrors';
 
 /**
  * Filamentos y accesorios guardados, en tiempo real y ordenados por nombre.
@@ -20,7 +21,7 @@ export function useSupplies(enabled: boolean) {
 
     const onError = (err: Error) => {
       console.warn('[MiraiShop] No se pudieron cargar los insumos de la calculadora:', err.message);
-      setError(supplyErrorMessage(err, 'No se pudieron cargar los filamentos y accesorios guardados.'));
+      setError(firestoreErrorMessage(err, 'No se pudieron cargar los filamentos y accesorios guardados.'));
     };
 
     const unsubscribeFilaments = supplyService.subscribeFilaments(setFilaments, onError);

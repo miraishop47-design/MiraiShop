@@ -6,9 +6,9 @@ import { Filament } from '../../domain/entities/Filament';
 import {
   MAX_SUPPLY_NAME_LENGTH,
   accessoryUnitPrice,
-  supplyErrorMessage,
   supplyService,
 } from '../../application/services/supplyService';
+import { firestoreErrorMessage } from '../../application/utils/firestoreErrors';
 import { formatCOP } from './OrderHistoryList';
 
 export type SupplyTab = 'filamentos' | 'accesorios';
@@ -116,7 +116,7 @@ export default function SupplyManagerModal({
       setSuccess(editingId ? 'Cambios guardados.' : `"${name.trim()}" guardado.`);
       resetForm();
     } catch (err) {
-      setError(supplyErrorMessage(err, 'No se pudo guardar. Inténtalo de nuevo.'));
+      setError(firestoreErrorMessage(err, 'No se pudo guardar. Inténtalo de nuevo.'));
     } finally {
       setSaving(false);
     }
@@ -132,7 +132,7 @@ export default function SupplyManagerModal({
       if (editingId === item.id) resetForm();
       setSuccess(`"${item.nombre}" eliminado.`);
     } catch (err) {
-      setError(supplyErrorMessage(err, 'No se pudo eliminar. Inténtalo de nuevo.'));
+      setError(firestoreErrorMessage(err, 'No se pudo eliminar. Inténtalo de nuevo.'));
     } finally {
       setDeletingId(null);
     }
