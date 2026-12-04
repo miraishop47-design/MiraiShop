@@ -106,6 +106,8 @@ export default function CalculadoraPage() {
   const [quantity, setQuantity] = useState<number>(1);
   // Se guarda por unidad para que, al cambiar la cantidad, el total se ajuste en proporción.
   const [customUnitPrice, setCustomUnitPrice] = useState<number | null>(null);
+  // Valor total fijo: al cambiar la cantidad el total no se mueve, cambia el precio por pieza.
+  const [fixedTotal, setFixedTotal] = useState<number | null>(null);
   // Lo que se está escribiendo en el valor total; null = el campo no tiene el foco.
   const [priceDraft, setPriceDraft] = useState<string | null>(null);
 
@@ -188,8 +190,11 @@ export default function CalculadoraPage() {
   const gananciaAccesorios = ventaAccesorios - costoAccesorios;
 
   const precioCalculado = costoProduccion + costoReposicion + gananciaCalculada + ventaAccesorios;
-  const isCustomPrice = customUnitPrice !== null;
-  const precioVentaTotal = customUnitPrice !== null ? Math.round(customUnitPrice * qty) : precioCalculado;
+  const isTotalFixed = fixedTotal !== null;
+  const isCustomPrice = isTotalFixed || customUnitPrice !== null;
+  const precioVentaTotal = fixedTotal !== null
+    ? fixedTotal
+    : customUnitPrice !== null ? Math.round(customUnitPrice * qty) : precioCalculado;
   const precioVentaUnitario = precioVentaTotal / qty;
 
   // Con un precio puesto a mano los costos no cambian: lo que sube o baja es la ganancia.
@@ -201,7 +206,27 @@ export default function CalculadoraPage() {
     // Pesos enteros: así "15.000" es 15000 y no 15. Vacío = precio calculado.
     const digits = value.replace(/\D/g, '');
     setPriceDraft(digits);
+    if (isTotalFixed && digits) {
+      setFixedTotal(Number(digits));
+      return;
+    }
+    setFixedTotal(null);
     setCustomUnitPrice(digits ? Number(digits) / qty : null);
+  };
+
+  const toggleFixedTotal = (fixed: boolean) => {
+    if (fixed) {
+      setFixedTotal(Math.round(precioVentaTotal));
+    } else {
+      // Se suelta sin saltos: el total actual queda como precio por pieza.
+      setCustomUnitPrice(precioVentaTotal / qty);
+      setFixedTotal(null);
+    }
+  };
+
+  const resetPrice = () => {
+    setCustomUnitPrice(null);
+    setFixedTotal(null);
   };
 
   const addFilament = () => {
@@ -260,7 +285,7 @@ export default function CalculadoraPage() {
       costoProduccion,
       costoReposicion,
       ganancia,
-      customUnitPrice
+      customUnitPrice: isTotalFixed ? precioVentaTotal / qty : customUnitPrice
     };
 
     if (editingQuoteId) {
@@ -274,7 +299,7 @@ export default function CalculadoraPage() {
     setQuantity(1);
     // Para no cobrarle por error los mismos accesorios a la siguiente pieza.
     setAccessories([]);
-    setCustomUnitPrice(null);
+    resetPrice();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -290,6 +315,7 @@ export default function CalculadoraPage() {
     setPowerPrice(item.powerPrice);
     setMargin(item.margin);
     setCustomUnitPrice(item.customUnitPrice);
+    setFixedTotal(null);
     setEditingQuoteId(item.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -301,7 +327,7 @@ export default function CalculadoraPage() {
       setNombre('');
       setQuantity(1);
       setAccessories([]);
-      setCustomUnitPrice(null);
+      resetPrice();
     }
   };
 
@@ -483,7 +509,7 @@ export default function CalculadoraPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Margen Ganancia (%)</label>
-                <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => { setMargin(parseFloat(e.target.value)); setCustomUnitPrice(null); }} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+                <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => { setMargin(parseFloat(e.target.value)); resetPrice(); }} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
                 {isCustomPrice && (
                   <p className="text-xs text-slate-500 dark:text-gray-400 mt-1.5">No se aplica porque modificaste el valor total. Si cambias el margen, vuelve el precio calculado.</p>
                 )}
@@ -564,13 +590,27 @@ export default function CalculadoraPage() {
                     className="w-full min-w-0 py-2 bg-transparent text-right text-2xl font-black text-emerald-600 dark:text-emerald-400 outline-none"
                   />
                 </div>
-                {qty > 1 && (
-                  <p className="text-xs text-slate-500 dark:text-gray-400 mt-2">{formatCOP(precioVentaUnitario)} por pieza. Si cambias la cantidad, el total se ajusta.</p>
+                <label className="flex items-center gap-2 mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer select-none w-fit">
+                  <input
+                    type="checkbox"
+                    checked={isTotalFixed}
+                    onChange={e => toggleFixedTotal(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                  />
+                  🔒 Mantener el valor total al cambiar la cantidad
+                </label>
+                {(qty > 1 || isTotalFixed) && (
+                  <p className="text-xs text-slate-500 dark:text-gray-400 mt-1">
+                    {formatCOP(precioVentaUnitario)} por pieza.{' '}
+                    {isTotalFixed
+                      ? 'Si cambias la cantidad, el total se queda igual y cambia el precio por pieza.'
+                      : 'Si cambias la cantidad, el total se ajusta.'}
+                  </p>
                 )}
                 {isCustomPrice && (
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mt-2 text-xs">
                     <span className="text-slate-500 dark:text-gray-400">Precio calculado: {formatCOP(precioCalculado)}</span>
-                    <button type="button" onClick={() => setCustomUnitPrice(null)} className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                    <button type="button" onClick={() => resetPrice()} className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
                       Volver al precio calculado
                     </button>
                   </div>
