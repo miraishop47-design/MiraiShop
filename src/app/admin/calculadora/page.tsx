@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
 import { useSupplies } from '../../hooks/useSupplies';
 import SupplyManagerModal, { SupplyTab } from '../../components/SupplyManagerModal';
+import FilamentPicker from '../../components/FilamentPicker';
 import { Accessory } from '../../../domain/entities/Accessory';
 import { accessoryUnitPrice } from '../../../application/services/supplyService';
 import { isSuperAdminEmail } from '../../../application/utils/roles';
@@ -431,17 +432,13 @@ export default function CalculadoraPage() {
                 <div key={fil.id} className="grid grid-cols-[1fr_1.2fr_auto] gap-3 items-end bg-slate-100 dark:bg-gray-800 p-4 rounded-xl border border-slate-200 dark:border-gray-700">
                   <div className="flex flex-col gap-1.5 col-span-3">
                     <label htmlFor={`filamento-${fil.id}`} className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Filamento</label>
-                    <select
+                    <FilamentPicker
                       id={`filamento-${fil.id}`}
-                      value={fil.filamentId ?? ''}
-                      onChange={e => selectFilament(fil.id, e.target.value)}
-                      className="w-full p-2 border border-slate-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                    >
-                      <option value="">{savedFilaments.length === 0 ? 'Precio manual (aún no tienes filamentos guardados)' : 'Precio manual'}</option>
-                      {savedFilaments.map(saved => (
-                        <option key={saved.id} value={saved.id}>{saved.nombre} — {formatCOP(saved.precioKg)}/kg</option>
-                      ))}
-                    </select>
+                      filaments={savedFilaments}
+                      value={fil.filamentId}
+                      onChange={filamentId => selectFilament(fil.id, filamentId)}
+                      formatPrice={formatCOP}
+                    />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Gramos</label>
