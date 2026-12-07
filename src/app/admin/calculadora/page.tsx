@@ -45,6 +45,8 @@ interface QuoteItem {
   ganancia: number;
   /** Precio por unidad puesto a mano; null = el que calcula la app. */
   customUnitPrice: number | null;
+  /** Gramos y horas de todas las piezas juntas (no se multiplican por la cantidad). */
+  batchMode?: boolean;
 }
 
 type DocumentType = 'cotizacion' | 'factura';
@@ -106,7 +108,10 @@ export default function CalculadoraPage() {
   const [quantity, setQuantity] = useState<number>(1);
   // Se guarda por unidad para que, al cambiar la cantidad, el total se ajuste en proporción.
   const [customUnitPrice, setCustomUnitPrice] = useState<number | null>(null);
-  // Valor total fijo: al cambiar la cantidad el total no se mueve, cambia el precio por pieza.
+  // Impresión en lote: los gramos y horas ya son de todas las piezas, así que no
+  // se multiplican por la cantidad; la cantidad solo reparte el total por pieza.
+  const [batchMode, setBatchMode] = useState(false);
+  // En lote, el precio puesto a mano es el total (no cambia con la cantidad).
   const [fixedTotal, setFixedTotal] = useState<number | null>(null);
   // Lo que se está escribiendo en el valor total; null = el campo no tiene el foco.
   const [priceDraft, setPriceDraft] = useState<string | null>(null);
@@ -168,11 +173,13 @@ export default function CalculadoraPage() {
     pesoUnitarioAcumulado += w;
   });
 
-  const costoMaterialTotal = costoMaterialUnitario * qty;
-  const pesoTotalAcumulado = pesoUnitarioAcumulado * qty;
+  // En lote lo escrito ya es de todas las piezas: no se vuelve a multiplicar.
+  const printRuns = batchMode ? 1 : qty;
+  const costoMaterialTotal = costoMaterialUnitario * printRuns;
+  const pesoTotalAcumulado = pesoUnitarioAcumulado * printRuns;
 
   const tUnitario = time || 0;
-  const tiempoTotal = tUnitario * qty;
+  const tiempoTotal = tUnitario * printRuns;
   
   const pwr = power || 0;
   const pPrice = powerPrice || 0;
@@ -206,20 +213,23 @@ export default function CalculadoraPage() {
     // Pesos enteros: así "15.000" es 15000 y no 15. Vacío = precio calculado.
     const digits = value.replace(/\D/g, '');
     setPriceDraft(digits);
-    if (isTotalFixed && digits) {
+    if (batchMode && digits) {
       setFixedTotal(Number(digits));
+      setCustomUnitPrice(null);
       return;
     }
     setFixedTotal(null);
     setCustomUnitPrice(digits ? Number(digits) / qty : null);
   };
 
-  const toggleFixedTotal = (fixed: boolean) => {
-    if (fixed) {
+  const toggleBatchMode = (batch: boolean) => {
+    setBatchMode(batch);
+    // Un precio puesto a mano se conserva tal cual al cambiar de modo.
+    if (batch && customUnitPrice !== null) {
       setFixedTotal(Math.round(precioVentaTotal));
-    } else {
-      // Se suelta sin saltos: el total actual queda como precio por pieza.
-      setCustomUnitPrice(precioVentaTotal / qty);
+      setCustomUnitPrice(null);
+    } else if (!batch && fixedTotal !== null) {
+      setCustomUnitPrice(fixedTotal / qty);
       setFixedTotal(null);
     }
   };
@@ -285,7 +295,8 @@ export default function CalculadoraPage() {
       costoProduccion,
       costoReposicion,
       ganancia,
-      customUnitPrice: isTotalFixed ? precioVentaTotal / qty : customUnitPrice
+      customUnitPrice: isTotalFixed ? precioVentaTotal / qty : customUnitPrice,
+      batchMode,
     };
 
     if (editingQuoteId) {
@@ -299,6 +310,7 @@ export default function CalculadoraPage() {
     setQuantity(1);
     // Para no cobrarle por error los mismos accesorios a la siguiente pieza.
     setAccessories([]);
+    setBatchMode(false);
     resetPrice();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -314,8 +326,15 @@ export default function CalculadoraPage() {
     setPower(item.power);
     setPowerPrice(item.powerPrice);
     setMargin(item.margin);
-    setCustomUnitPrice(item.customUnitPrice);
-    setFixedTotal(null);
+    const batch = item.batchMode === true;
+    setBatchMode(batch);
+    if (batch && item.customUnitPrice !== null) {
+      setFixedTotal(Math.round(item.customUnitPrice * item.cantidad));
+      setCustomUnitPrice(null);
+    } else {
+      setCustomUnitPrice(item.customUnitPrice);
+      setFixedTotal(null);
+    }
     setEditingQuoteId(item.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -327,6 +346,7 @@ export default function CalculadoraPage() {
       setNombre('');
       setQuantity(1);
       setAccessories([]);
+      setBatchMode(false);
       resetPrice();
     }
   };
@@ -467,7 +487,7 @@ export default function CalculadoraPage() {
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Gramos</label>
+                    <label className="text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">{batchMode ? 'Gramos (todas las piezas)' : 'Gramos'}</label>
                     <input
                       type="number" value={Number.isNaN(fil.weight) ? '' : fil.weight} onChange={e => updateFilament(fil.id, { weight: parseFloat(e.target.value) })}
                       min="0" step="any"
@@ -496,7 +516,7 @@ export default function CalculadoraPage() {
             <h3 className="text-lg font-semibold mb-4 text-slate-800 dark:text-slate-200">⚙️ Parámetros Generales de Impresión</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mb-8">
               <div>
-                <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Tiempo estimado (Hrs)</label>
+                <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">{batchMode ? 'Tiempo estimado de todas las piezas (Hrs)' : 'Tiempo estimado (Hrs)'}</label>
                 <input type="number" value={Number.isNaN(time) ? '' : time} onChange={e => setTime(parseFloat(e.target.value))} min="0" step="any" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
               </div>
               <div>
@@ -590,21 +610,21 @@ export default function CalculadoraPage() {
                     className="w-full min-w-0 py-2 bg-transparent text-right text-2xl font-black text-emerald-600 dark:text-emerald-400 outline-none"
                   />
                 </div>
-                <label className="flex items-center gap-2 mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer select-none w-fit">
+                <label className="flex items-start gap-2 mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer select-none w-fit">
                   <input
                     type="checkbox"
-                    checked={isTotalFixed}
-                    onChange={e => toggleFixedTotal(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                    checked={batchMode}
+                    onChange={e => toggleBatchMode(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 shrink-0 accent-emerald-600 cursor-pointer"
                   />
-                  🔒 Mantener el valor total al cambiar la cantidad
+                  🖨️ Imprimí todas las piezas juntas (los gramos y horas son del total)
                 </label>
-                {(qty > 1 || isTotalFixed) && (
+                {(qty > 1 || batchMode) && (
                   <p className="text-xs text-slate-500 dark:text-gray-400 mt-1">
                     {formatCOP(precioVentaUnitario)} por pieza.{' '}
-                    {isTotalFixed
-                      ? 'Si cambias la cantidad, el total se queda igual y cambia el precio por pieza.'
-                      : 'Si cambias la cantidad, el total se ajusta.'}
+                    {batchMode
+                      ? 'La cantidad solo reparte el total entre las piezas: el filamento y las horas no se multiplican.'
+                      : 'Los gramos y horas son de una pieza: se multiplican por la cantidad.'}
                   </p>
                 )}
                 {isCustomPrice && (
