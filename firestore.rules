@@ -180,6 +180,21 @@ service cloud.firestore {
         && request.resource.data.pagado is bool;
     }
 
+    // ─────────────────────────────────────────────────────────────
+    // graficasOcultas — semanas, meses o "todo" que el admin quitó de
+    // las gráficas (Administrar → Gráficas). Los pedidos no se borran:
+    // solo dejan de contar en las estadísticas.
+    // ─────────────────────────────────────────────────────────────
+    match /graficasOcultas/{periodId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['desde', 'hasta', 'etiqueta', 'createdAt'])
+        && request.resource.data.desde is string
+        && request.resource.data.hasta is string
+        && request.resource.data.etiqueta is string
+        && request.resource.data.etiqueta.size() <= 60;
+    }
+
     // Todo lo demás queda bloqueado.
     match /{document=**} {
       allow read, write: if false;
