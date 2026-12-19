@@ -160,6 +160,24 @@ service cloud.firestore {
     }
 
     // ─────────────────────────────────────────────────────────────
+    // configuracionCalculadora/energia — impresora y recibo de luz de la
+    // calculadora 3D. Igual que los insumos: solo el superadmin.
+    // ─────────────────────────────────────────────────────────────
+    match /configuracionCalculadora/{settingsId} {
+      allow read: if isAdminEmail();
+      allow create, update: if isAdminEmail()
+        && settingsId == 'energia'
+        && request.resource.data.keys().hasOnly(['impresora', 'recibo', 'updatedAt'])
+        && request.resource.data.impresora is map
+        && request.resource.data.recibo is map
+        && request.resource.data.recibo.costoUnitario is number
+        && request.resource.data.recibo.costoUnitario > 0
+        && request.resource.data.recibo.consumoMensualCasa is number
+        && request.resource.data.recibo.cobroAdicionalActivo is bool;
+      allow delete: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // pedidos — pedidos que los clientes hacen por fuera de la tienda
     // y que el admin registra a mano (Administrar → Pedidos).
     // Tienen nombres y precios: solo los administradores.

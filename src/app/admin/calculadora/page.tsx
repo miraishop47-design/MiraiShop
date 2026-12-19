@@ -11,6 +11,12 @@ import FilamentPicker from '../../components/FilamentPicker';
 import { Accessory } from '../../../domain/entities/Accessory';
 import { accessoryUnitPrice } from '../../../application/services/supplyService';
 import { isSuperAdminEmail } from '../../../application/utils/roles';
+import { useEnergySettings } from '../../hooks/useEnergySettings';
+import EnergySettingsPanel from '../../components/EnergySettingsPanel';
+import { EnergySettings, PRINT_MATERIALS, PrintMaterial } from '../../../domain/entities/EnergySettings';
+import { energySettingsService } from '../../../application/services/energySettingsService';
+import { firestoreErrorMessage } from '../../../application/utils/firestoreErrors';
+import { costoEnergiaPieza, kWhImpresion, tariffFromBill, wattsImprimiendo } from '../../../application/utils/energyCost';
 
 interface FilamentLine {
   id: string;
@@ -34,8 +40,13 @@ interface QuoteItem {
   filaments: FilamentLine[];
   accessories: AccessoryLine[];
   time: number;
+  /** Vatios imprimiendo (impresora + AMS) con los que se estimó la energía. */
   power: number;
+  /** COP por kWh aplicado (el del tramo del recibo). */
   powerPrice: number;
+  /** kWh medidos con enchufe medidor; null = se estimaron con los vatios. */
+  kWhMedidos?: number | null;
+  kWhEnergia?: number;
   margin: number;
   pesoTotalAcumulado: number;
   costoMaterialTotal: number;
@@ -86,6 +97,14 @@ export default function CalculadoraPage() {
   const { filaments: savedFilaments, accessories: savedAccessories, error: suppliesError } = useSupplies(canAccess);
   const [managerTab, setManagerTab] = useState<SupplyTab | null>(null);
 
+  // Impresora y recibo de luz guardados; el borrador es lo que se está editando.
+  const { settings: savedEnergy, error: energyLoadError } = useEnergySettings(canAccess);
+  const [energyDraft, setEnergyDraft] = useState<EnergySettings | null>(null);
+  const [showEnergySettings, setShowEnergySettings] = useState(false);
+  const [energySaving, setEnergySaving] = useState(false);
+  const [energyError, setEnergyError] = useState<string | null>(null);
+  const [energyMessage, setEnergyMessage] = useState<string | null>(null);
+
   // Invoice & Client Data
   const [documentType, setDocumentType] = useState<DocumentType>('factura');
   const [clientName, setClientName] = useState<string>('');
@@ -102,8 +121,8 @@ export default function CalculadoraPage() {
   const [filaments, setFilaments] = useState<FilamentLine[]>([{ id: '1', weight: 4, pricePerKg: 56000 }]);
   const [accessories, setAccessories] = useState<AccessoryLine[]>([]);
   const [time, setTime] = useState<number>(1.5);
-  const [power, setPower] = useState<number>(100);
-  const [powerPrice, setPowerPrice] = useState<number>(440);
+  // kWh medidos con un enchufe medidor; null = estimarlos con los vatios del material.
+  const [kWhMedidos, setKWhMedidos] = useState<number | null>(null);
   const [margin, setMargin] = useState<number>(150);
   const [quantity, setQuantity] = useState<number>(1);
   // Se guarda por unidad para que, al cambiar la cantidad, el total se ajuste en proporción.
@@ -179,13 +198,21 @@ export default function CalculadoraPage() {
   const pesoTotalAcumulado = pesoUnitarioAcumulado * printRuns;
 
   const tUnitario = time || 0;
-  const tiempoTotal = tUnitario * printRuns;
   
-  const pwr = power || 0;
-  const pPrice = powerPrice || 0;
   const mrg = margin || 0;
 
-  const costoLuz = (pwr / 1000) * tiempoTotal * pPrice;
+  // Energía: kWh de la impresión al precio del tramo del recibo donde está la casa.
+  const energySettings = energyDraft ?? savedEnergy;
+  const tariff = tariffFromBill(energySettings.recibo);
+  const material: PrintMaterial = (PRINT_MATERIALS as readonly string[]).includes(materialType) ? (materialType as PrintMaterial) : 'PLA';
+  const watts = wattsImprimiendo(energySettings.impresora, material);
+  const kWhEstimado = kWhImpresion(watts.impresora, watts.ams, tUnitario);
+  const usaMedido = kWhMedidos !== null && Number.isFinite(kWhMedidos) && kWhMedidos >= 0;
+  // Los kWh medidos son de las mismas horas de arriba: por pieza, o de todas si es en lote.
+  const kWhPorImpresion = usaMedido ? (kWhMedidos as number) : kWhEstimado;
+  const energiaValida = Number.isFinite(kWhPorImpresion) && Number.isFinite(tariff.costoUnitario);
+  const energia = costoEnergiaPieza(energiaValida ? kWhPorImpresion * printRuns : 0, energySettings.recibo.consumoMensualCasa, tariff);
+  const costoLuz = Number.isFinite(energia.costo) ? energia.costo : 0;
   const costoProduccion = costoMaterialTotal + costoLuz;
   const costoReposicion = costoProduccion;
   const gananciaCalculada = costoProduccion * (mrg / 100);
@@ -286,8 +313,10 @@ export default function CalculadoraPage() {
       filaments: filamentLines,
       accessories: includedAccessories,
       time,
-      power,
-      powerPrice,
+      power: watts.impresora + watts.ams,
+      powerPrice: energia.precioKWh,
+      kWhMedidos: usaMedido ? kWhMedidos : null,
+      kWhEnergia: energia.kWh,
       margin,
       pesoTotalAcumulado,
       costoMaterialTotal,
@@ -311,6 +340,7 @@ export default function CalculadoraPage() {
     // Para no cobrarle por error los mismos accesorios a la siguiente pieza.
     setAccessories([]);
     setBatchMode(false);
+    setKWhMedidos(null);
     resetPrice();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -323,8 +353,7 @@ export default function CalculadoraPage() {
     setFilaments([...item.filaments]);
     setAccessories([...item.accessories]);
     setTime(item.time);
-    setPower(item.power);
-    setPowerPrice(item.powerPrice);
+    setKWhMedidos(item.kWhMedidos ?? null);
     setMargin(item.margin);
     const batch = item.batchMode === true;
     setBatchMode(batch);
@@ -347,7 +376,24 @@ export default function CalculadoraPage() {
       setQuantity(1);
       setAccessories([]);
       setBatchMode(false);
+      setKWhMedidos(null);
       resetPrice();
+    }
+  };
+
+  const saveEnergySettings = async () => {
+    if (!energyDraft) return;
+    setEnergySaving(true);
+    setEnergyError(null);
+    setEnergyMessage(null);
+    try {
+      await energySettingsService.save(energyDraft);
+      setEnergyDraft(null);
+      setEnergyMessage('Datos del recibo guardados.');
+    } catch (err) {
+      setEnergyError(firestoreErrorMessage(err, 'No se pudieron guardar los datos del recibo.'));
+    } finally {
+      setEnergySaving(false);
     }
   };
 
@@ -513,20 +559,82 @@ export default function CalculadoraPage() {
               ➕ Añadir mezcla de filamento a esta pieza
             </button>
 
-            <h3 className="text-lg font-semibold mb-4 text-slate-800 dark:text-slate-200">⚙️ Parámetros Generales de Impresión</h3>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
+              <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">⚡ Energía</h3>
+              <button type="button" onClick={() => setShowEnergySettings(v => !v)} aria-expanded={showEnergySettings} className="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                {showEnergySettings ? 'Ocultar datos del recibo' : 'Datos del recibo'}{energyDraft ? ' (sin guardar)' : ''}
+              </button>
+            </div>
+            {energyLoadError && (
+              <div role="alert" className="mb-4 p-3 bg-red-100/50 dark:bg-red-900/30 border border-red-500/50 rounded-xl text-red-600 dark:text-red-400 text-sm font-medium">{energyLoadError}</div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-4">
+              <div>
+                <label htmlFor="energia-material" className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Material</label>
+                <select id="energia-material" value={material} onChange={e => setMaterialType(e.target.value)} className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none">
+                  {PRINT_MATERIALS.map(m => (
+                    <option key={m} value={m}>
+                      {m} — {energySettings.impresora.wattsPorMaterial[m]} W{energySettings.impresora.estimados.includes(m) ? ' (estimado)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="energia-horas" className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">{batchMode ? 'Horas de impresión (todas las piezas)' : 'Horas de impresión'}</label>
+                <input id="energia-horas" type="number" value={Number.isNaN(time) ? '' : time} onChange={e => setTime(parseFloat(e.target.value))} min="0" step="any" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+              </div>
+              <div>
+                <label htmlFor="energia-medidos" className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">kWh medidos (opcional)</label>
+                <input
+                  id="energia-medidos"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="Con enchufe medidor"
+                  value={kWhMedidos === null || Number.isNaN(kWhMedidos) ? '' : kWhMedidos}
+                  onChange={e => setKWhMedidos(e.target.value === '' ? null : parseFloat(e.target.value))}
+                  className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 p-4 rounded-xl bg-yellow-50 dark:bg-yellow-900/10 border border-yellow-200 dark:border-yellow-800/40 text-sm">
+              <div>
+                <span className="block text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">kWh{printRuns > 1 ? ` (${printRuns} piezas)` : ''}</span>
+                <span className="font-black text-slate-900 dark:text-white">{energia.kWh.toLocaleString('es-CO', { maximumFractionDigits: 3 })}</span>
+                <span className="block text-[11px] text-slate-400">{usaMedido ? 'Medidos' : `Estimado: ${(watts.impresora + watts.ams).toLocaleString('es-CO')} W`}</span>
+              </div>
+              <div>
+                <span className="block text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Precio por kWh</span>
+                <span className="font-black text-slate-900 dark:text-white">{formatCOP(energia.precioKWh)}</span>
+              </div>
+              <div>
+                <span className="block text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Tramo</span>
+                <span className="font-bold text-slate-900 dark:text-white">{energia.tramo.etiqueta}</span>
+                <span className="block text-[11px] text-slate-400">Casa en {energySettings.recibo.consumoMensualCasa.toLocaleString('es-CO')} kWh</span>
+              </div>
+              <div>
+                <span className="block text-xs font-semibold text-slate-500 dark:text-gray-400 uppercase">Costo energía</span>
+                <span className="font-black text-slate-900 dark:text-white">{formatCOP(costoLuz)}</span>
+              </div>
+            </div>
+            {showEnergySettings && (
+              <div className="mb-8">
+                <EnergySettingsPanel
+                  settings={energySettings}
+                  onChange={(next) => { setEnergyDraft(next); setEnergyMessage(null); }}
+                  onSave={saveEnergySettings}
+                  onDiscard={() => { setEnergyDraft(null); setEnergyError(null); }}
+                  dirty={energyDraft !== null}
+                  saving={energySaving}
+                  error={energyError}
+                  message={energyMessage}
+                  formatCOP={formatCOP}
+                />
+              </div>
+            )}
+
+            <h3 className="text-lg font-semibold mb-4 mt-8 text-slate-800 dark:text-slate-200">⚙️ Parámetros Generales de Impresión</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mb-8">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">{batchMode ? 'Tiempo estimado de todas las piezas (Hrs)' : 'Tiempo estimado (Hrs)'}</label>
-                <input type="number" value={Number.isNaN(time) ? '' : time} onChange={e => setTime(parseFloat(e.target.value))} min="0" step="any" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Consumo Impresora (W)</label>
-                <input type="number" value={Number.isNaN(power) ? '' : power} onChange={e => setPower(parseFloat(e.target.value))} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Precio Luz kWh (COP)</label>
-                <input type="number" value={Number.isNaN(powerPrice) ? '' : powerPrice} onChange={e => setPowerPrice(parseFloat(e.target.value))} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
-              </div>
               <div>
                 <label className="block text-sm font-medium text-slate-600 dark:text-gray-400 mb-2">Margen Ganancia (%)</label>
                 <input type="number" value={Number.isNaN(margin) ? '' : margin} onChange={e => { setMargin(parseFloat(e.target.value)); resetPrice(); }} min="0" className="w-full p-3 border border-slate-200 dark:border-gray-700 rounded-xl bg-slate-50 dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none" />
@@ -677,6 +785,9 @@ export default function CalculadoraPage() {
                 <div className="flex justify-between items-center bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl p-4 border-l-4 border-l-blue-500 shadow-sm">
                   <div>
                     <h4 className="text-slate-700 dark:text-slate-300 font-semibold text-sm">Costo de Energía</h4>
+                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
+                      {energia.kWh.toLocaleString('es-CO', { maximumFractionDigits: 3 })} kWh × {formatCOP(energia.precioKWh)} ({energia.tramo.etiqueta})
+                    </p>
                   </div>
                   <span className="text-lg font-black text-slate-900 dark:text-white">{formatCOP(costoLuz)}</span>
                 </div>
